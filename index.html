@@ -397,6 +397,8 @@ svg{display:block}
 .budget-total strong{font-size:14px;font-weight:750;font-variant-numeric:tabular-nums}
 .budget-list{display:grid;gap:12px;background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:15px;box-shadow:var(--shadow)}
 .budget-row{display:grid;grid-template-columns:34px minmax(0,1fr);gap:9px;align-items:start}
+.budget-total-row{margin-bottom:9px;padding-bottom:10px;border-bottom:1px dashed var(--line-strong)}
+.budget-total-row .budget-row-name{font-weight:780}
 .budget-row-icon{width:32px;height:32px;border-radius:10px;display:grid;place-items:center;color:var(--cat-color);background:var(--cat-soft)}
 .budget-row-icon .icon{width:16px;height:16px}
 .budget-row-main{min-width:0}
@@ -763,7 +765,8 @@ body.sheet-open{overflow:hidden}
 .calc-row{display:flex;align-items:center;gap:5px;margin-top:5px;flex-wrap:wrap}
 .calc-key{min-width:30px;height:28px;border-radius:8px;background:#f0ece4;color:var(--ink-soft);font-size:13px;font-weight:600;display:grid;place-items:center;padding:0 7px}
 .calc-key:active{background:#e5dfd4}
-.amount-preview{font-size:11px;color:var(--accent);font-weight:650;margin-left:auto;font-variant-numeric:tabular-nums}
+.amount-result{display:flex;justify-content:flex-end;align-items:baseline;min-height:31px;margin-top:1px}
+.amount-preview{font-size:28px;line-height:1.1;color:var(--accent);font-weight:650;text-align:right;font-variant-numeric:tabular-nums}
 .amount-error{font-size:10.5px;color:var(--danger);margin-top:4px;min-height:0}
 /* Category picker */
 .category-picker{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-bottom:11px}
@@ -952,23 +955,23 @@ const CAT_ORDER = ['transport', 'lodging', 'attraction', 'dining', 'other'];
 const CATEGORIES = {
   transport: {
     key: 'transport', label: '交通', icon: 'plane', color: '#2b6b60', soft: '#e2efeb',
-    subs: ['机票', '高铁/火车', '租车', '打车', '地铁/公交', '油费/过路费', '停车', '其他交通']
+    subs: ['机票', '高铁', '租车', '油电', '打车', '地铁', '停车', '其他']
   },
   lodging: {
     key: 'lodging', label: '住宿', icon: 'bed', color: '#8a642e', soft: '#f5ead7',
-    subs: ['酒店', '民宿', '青旅', '其他住宿']
+    subs: ['酒店', '民宿', '青旅', '其他']
   },
   attraction: {
     key: 'attraction', label: '景点', icon: 'ticket', color: '#a34f3c', soft: '#f7e7e1',
-    subs: ['门票', '导览/讲解', '演出', '体验项目', '其他景点']
+    subs: ['门票', '讲解', '体验', '其他']
   },
   dining: {
     key: 'dining', label: '餐饮', icon: 'food', color: '#5d6f2f', soft: '#ecefd9',
-    subs: ['正餐', '早餐', '小吃/夜市', '咖啡/饮品', '食材/超市', '其他餐饮']
+    subs: ['早餐', '午餐', '晚餐', '果零', '宵夜', '其他']
   },
   other: {
     key: 'other', label: '其他', icon: 'bag', color: '#5b567e', soft: '#eae7f3',
-    subs: ['保险', '行李/附加', '必需购物', '签证/证件', '通讯', '小费', '其他']
+    subs: ['保险', '相机', '充电', '物品', '通讯', '小费', '其他']
   }
 };
 
@@ -1394,12 +1397,22 @@ function makeMember(name, color, id, code) {
   };
 }
 
+const LEGACY_SUBCATEGORY_MAP = {
+  transport: { '高铁/火车': '高铁', '地铁/公交': '地铁', '油费/过路费': '油电', '其他交通': '其他' },
+  lodging: { '其他住宿': '其他' },
+  attraction: { '导览/讲解': '讲解', '演出': '体验', '体验项目': '体验', '其他景点': '其他' },
+  dining: { '正餐': '午餐', '小吃/夜市': '宵夜', '咖啡/饮品': '果零', '食材/超市': '其他', '其他餐饮': '其他' },
+  other: { '行李/附加': '物品', '必需购物': '物品', '签证/证件': '物品' }
+};
 function normalizeSubcategories(raw) {
   const source = raw && typeof raw === 'object' ? raw : {};
   const result = {};
   CAT_ORDER.forEach(key => {
     const values = Array.isArray(source[key]) ? source[key] : CATEGORIES[key].subs;
-    const cleaned = values.map(value => String(value || '').trim().slice(0, 20)).filter(Boolean);
+    const legacyNames = LEGACY_SUBCATEGORY_MAP[key] || {};
+    const cleaned = values
+      .map(value => String(value || '').trim().slice(0, 20))
+      .filter(value => value && !legacyNames[value]);
     const unique = Array.from(new Set(cleaned)).slice(0, 30);
     result[key] = unique.length ? unique : CATEGORIES[key].subs.slice();
   });
@@ -1427,7 +1440,17 @@ function normalizeProject(raw) {
   let endDate = parseISO(p.endDate) ? p.endDate : addDaysISO(startDate, 2);
   if (endDate < startDate) endDate = startDate;
   const subcategories = normalizeSubcategories(p.subcategories);
-  const expenses = (Array.isArray(p.expenses) ? p.expenses : []).map((rawExp, index) => normalizeExpense(rawExp, members, memberIds, startDate, index, subcategories));
+  const rawExpenses = (Array.isArray(p.expenses) ? p.expenses : []).map(rawExp => {
+    if (!rawExp || !CATEGORIES[rawExp.category]) return rawExp;
+    const mapped = (LEGACY_SUBCATEGORY_MAP[rawExp.category] || {})[rawExp.subcategory];
+    return mapped ? Object.assign({}, rawExp, { subcategory: mapped }) : rawExp;
+  });
+  rawExpenses.forEach(rawExp => {
+    const category = rawExp && CATEGORIES[rawExp.category] ? rawExp.category : 'other';
+    const sub = String(rawExp && rawExp.subcategory || '').trim().slice(0, 20);
+    if (sub && !subcategories[category].includes(sub)) subcategories[category].push(sub);
+  });
+  const expenses = rawExpenses.map((rawExp, index) => normalizeExpense(rawExp, members, memberIds, startDate, index, subcategories));
   const limits = (Array.isArray(p.limits) ? p.limits : []).map(normalizeLimit).filter(Boolean);
   const budgets = normalizeBudgets(p.budgets);
   const settlements = (Array.isArray(p.settlements) ? p.settlements : []).map(normalizeSettlement).filter(Boolean);
@@ -1873,7 +1896,7 @@ function tableSplitNote(project, expense) {
       const weight = Number(expense.weights[id]) || 0;
       return (member ? memberCode(member) : '?') + (Math.round(weight * 100) / 100);
     });
-    return '份数 ' + parts.join(' / ');
+    return parts.join(' / ');
   }
   if (expense.splitMode === 'amounts') return '指定金额';
   if (!participants.length) return '均分';
@@ -2368,12 +2391,27 @@ function renderBudgetSection(project) {
       '<div class="budget-bar"><div class="budget-fill" style="width:' + actualWidth.toFixed(1) + '%;background:' + cat.color + '"></div>' +
         (budget ? '<span class="budget-marker" style="left:calc(' + marker.toFixed(1) + '% - 1px)"></span>' : '') + '</div></div></div>';
   }).join('');
+  const totalBudget = CAT_ORDER.reduce((sum, key) => sum + (Number(budgets[key]) || 0), 0);
+  const totalActual = stats.totalCents;
+  const totalDev = totalBudget > 0 ? (totalActual - totalBudget) / totalBudget * 100 : null;
+  const totalDevLabel = totalDev == null ? '未设预算' : (totalDev > 0.05 ? '+' : totalDev < -0.05 ? '' : '±') + totalDev.toFixed(1) + '%';
+  const totalDevClass = totalDev == null ? 'none' : totalDev > 0.05 ? 'over' : 'under';
+  const totalScale = Math.max(1, totalBudget, totalActual);
+  const totalRow = hasBudget
+    ? '<div class="budget-row budget-total-row"><div class="budget-row-icon" style="color:var(--accent);background:var(--accent-soft)">' + icon('wallet') + '</div>' +
+        '<div class="budget-row-main"><div class="budget-row-top"><span class="budget-row-name">总金额对比</span>' +
+          '<span class="budget-dev ' + totalDevClass + '">' + totalDevLabel + '</span></div>' +
+        '<div class="budget-row-amounts"><span>实际 <strong>' + money(totalActual) + '</strong> · 100%</span>' +
+          '<span>' + (totalBudget ? '总预算 ' + money(totalBudget) : '预算未设') + '</span></div>' +
+        '<div class="budget-bar"><div class="budget-fill" style="width:' + (totalActual ? Math.max(1.5, totalActual / totalScale * 100).toFixed(1) : 0) + '%;background:var(--accent)"></div>' +
+          (totalBudget ? '<span class="budget-marker" style="left:calc(' + Math.min(100, totalBudget / totalScale * 100).toFixed(1) + '% - 1px)"></span>' : '') + '</div></div></div>'
+    : '';
   return '<section class="main-section" id="budgetSection"><div class="main-section-head"><div><h2 class="main-section-title">预算对比</h2>' +
     '<p class="main-section-sub">实际支出 vs 预估预算 · 竖线是预算位置</p></div>' +
     '<button class="main-section-action" data-action="open-budgets">' + (hasBudget ? '调整预算' : '设置预算') + icon('chevron', 'sm') + '</button></div>' +
     (!hasBudget ? '<div class="budget-empty"><p>还没有设置分类预算。填入交通、住宿等预估金额，就能看到超支/节省的百分比。</p>' +
       '<button data-action="open-budgets">去设置</button></div>' : '') +
-    '<div class="budget-list">' + rows + '</div></section>';
+    '<div class="budget-list">' + totalRow + rows + '</div></section>';
 }
 
 function renderOverview(project) {
@@ -3746,6 +3784,11 @@ function validateBackupProject(raw) {
   }
   const expenseIds = new Set();
   const subcategoryMap = normalizeSubcategories(raw.subcategories);
+  raw.expenses.forEach(exp => {
+    const category = exp && CATEGORIES[exp.category] ? exp.category : 'other';
+    const sub = String(exp && exp.subcategory || '').trim().slice(0, 20);
+    if (sub && !subcategoryMap[category].includes(sub)) subcategoryMap[category].push(sub);
+  });
   for (const exp of raw.expenses) {
     if (!exp || typeof exp !== 'object' || !exp.id) return '账目信息不完整';
     const expId = String(exp.id);
@@ -4167,10 +4210,10 @@ function openExpenseSheet(project, existing) {
       '<div class="amount-input-wrap"><span class="amount-currency">¥</span>' +
         '<input class="amount-input" id="expAmount" inputmode="decimal" autocomplete="off" placeholder="0" ' +
           'value="' + esc(amountValue) + '" aria-label="金额"></div>' +
+      '<div class="amount-result"><span class="amount-preview" id="amountPreview" aria-live="polite"></span></div>' +
       '<div class="calc-row">' +
         ['+', '−', '×', '÷', '(', ')'].map(v => '<button type="button" class="calc-key" data-calc="' + v + '">' + v + '</button>').join('') +
-        '<button type="button" class="calc-key" data-calc-back aria-label="退格">⌫</button>' +
-        '<span class="amount-preview" id="amountPreview"></span></div>' +
+        '<button type="button" class="calc-key" data-calc-back aria-label="退格">⌫</button></div>' +
       '<div class="amount-error" id="amountError"></div>' +
     '</div>' +
     '<div class="field"><label class="field-label" for="expDetail">具体明细 <span class="optional">可选 · 可换行分段</span></label>' +
